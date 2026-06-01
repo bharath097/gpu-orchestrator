@@ -1,0 +1,61 @@
+---
+# Namespace for all GPU training jobs
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: gpu-jobs
+  labels:
+    managed-by: gpu-orchestrator
+
+---
+# ServiceAccount for the orchestrator pod
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: gpu-orchestrator
+  namespace: gpu-jobs
+
+---
+# ClusterRole: orchestrator needs to create/watch/delete Jobs and read Pods
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: gpu-orchestrator
+rules:
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["create", "get", "list", "watch", "delete", "patch"]
+  - apiGroups: [""]
+    resources: ["pods", "pods/log"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["get", "list", "watch"]
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: gpu-orchestrator
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: gpu-orchestrator
+subjects:
+  - kind: ServiceAccount
+    name: gpu-orchestrator
+    namespace: gpu-jobs
+
+---
+# ResourceQuota: cap GPU usage in this namespace to prevent runaway costs
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: gpu-quota
+  namespace: gpu-jobs
+spec:
+  hard:
+    requests.nvidia.com/gpu: "8"    # max 8 GPUs across all jobs
+    limits.nvidia.com/gpu: "8"
+    requests.memory: "128Gi"
+    requests.cpu: "32"

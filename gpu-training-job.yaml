@@ -1,0 +1,93 @@
+---
+# Example GPU training job — PyTorch ResNet-50 training
+#
+# Key fields explained:
+#
+# nvidia.com/gpu: 1
+#   The GPU device plugin (nvidia-device-plugin DaemonSet) advertises
+#   available GPUs as extended resources. When this job requests 1 GPU,
+#   the kubelet calls the device plugin's Allocate() RPC, which:
+#   1. Binds /dev/nvidia0, /dev/nvidiactl, /dev/nvidia-uvm to the container
+#   2. Injects NVIDIA_VISIBLE_DEVICES env var
+#   3. Mounts the CUDA driver libraries into the container
+#
+# tolerations: gpu=true:NoSchedule
+#   GPU nodes should be tainted so that non-GPU workloads don't land on them
+#   and waste expensive GPU capacity. This job explicitly tolerates the taint.
+#
+# /dev/shm emptyDir medium: Memory
+#   PyTorch DataLoader spawns worker processes that share tensors via
+#   shared memory (/dev/shm). The default 64MiB /dev/shm is too small
+#   for large batch sizes. This gives the container 4Gi of shared memory.
+
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: train-resnet50-example
+  namespace: gpu-jobs
+  labels:
+    app: gpu-orchestrator
+    model: resnet50
+  annotations:
+    gpu-orchestrator/retry-count: "0"
+    gpu-orchestrator/max-retries: "2"
+spec:
+  backoffLimit: 0        # orchestrator handles retries, not k8s
+  activeDeadlineSeconds: 3600
+  template:
+    metadata:
+      labels:
+        model: resnet50
+    spec:
+      restartPolicy: Never
+
+      # Pin to GPU nodes
+      nodeSelector:
+        gpu: "true"
+
+      # Tolerate the GPU node taint
+      tolerations:
+        - key: gpu
+          operator: Equal
+          value: "true"
+          effect: NoSchedule
+
+      containers:
+        - name: trainer
+          image: pytorch/pytorch:2.3.0-cuda12.1-cudnn8-runtime
+          command:
+            - python
+            - train.py
+            - --model=resnet50
+            - --epochs=10
+            - --batch-size=128
+
+          env:
+            - name: NVIDIA_VISIBLE_DEVICES
+              value: "all"
+            - name: NVIDIA_DRIVER_CAPABILITIES
+              value: "compute,utility"
+            - name: EPOCHS
+              value: "10"
+            - name: BATCH_SIZE
+              value: "128"
+
+          resources:
+            requests:
+              cpu: "2000m"
+              memory: "8Gi"
+              nvidia.com/gpu: "1"  # GPU requests must equal limits
+            limits:
+              cpu: "2000m"
+              memory: "8Gi"
+              nvidia.com/gpu: "1"
+
+          volumeMounts:
+            - name: dshm
+              mountPath: /dev/shm    # expanded shared memory for DataLoader
+
+      volumes:
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 4Gi
